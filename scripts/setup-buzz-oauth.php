@@ -121,12 +121,13 @@ function get_or_create_account(string $server, string $adminToken): string
         $domains = list_domains($server, $adminToken);
         if ($domains) {
             echo " done\n\n";
-            foreach ($domains as $i => [$did, $name]) {
-                printf("  %2d. %-30s (id: %s)\n", $i + 1, $name, $did);
+            // Ask for the domain id itself, not a position in this list: domain ids are numbers
+            // too, so "pick a number or type an id" cannot tell the two apart.
+            $width = max(array_map(function ($d) { return strlen($d[0]); }, $domains));
+            foreach ($domains as [$did, $name]) {
+                printf("  %{$width}s  %s\n", $did, $name);
             }
-            $choice = prompt_required("\nEnter domain number or type the domainid directly");
-            $targetDomain = (ctype_digit($choice) && (int) $choice >= 1 && (int) $choice <= count($domains))
-                ? $domains[(int) $choice - 1][0] : $choice;
+            $targetDomain = prompt_required("\nDomain id for the new account (from the list above)");
         } else {
             echo " (could not fetch domains)\n\n";
             $targetDomain = prompt_required('Domain id for the new account (e.g. //myschool or a numeric id)');
