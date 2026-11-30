@@ -1,0 +1,72 @@
+# Checks the sample on every supported PHP release, and runs it against a real Buzz server when the test
+# credential is available (the BUZZ_TEST_* secrets; see TESTING.md).  Pull requests
+# from forks get no secrets, so for them only the offline checks run.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 9 * * 1'   # weekly, to catch server-side changes such as API deprecations
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: PHP ${{ matrix.php }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every supported PHP release.  Add each new release, and drop one once it reaches end of support.
+        php: ['8.2', '8.3', '8.4', '8.5', '8.6']
+        os: [ubuntu-latest]
+        include:
+          - php: '8.6'
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: openssl, curl, json
+          coverage: none
+
+      - name: Write the test credential
+        shell: pwsh
+        env:
+          BUZZ_TEST_SERVER_URL: ${{ secrets.BUZZ_TEST_SERVER_URL }}
+          BUZZ_TEST_OAUTH_USER_ID: ${{ secrets.BUZZ_TEST_OAUTH_USER_ID }}
+          BUZZ_TEST_OAUTH_KID: ${{ secrets.BUZZ_TEST_OAUTH_KID }}
+          BUZZ_TEST_PRIVATE_KEY: ${{ secrets.BUZZ_TEST_PRIVATE_KEY }}
+        run: |
+          if (-not $env:BUZZ_TEST_PRIVATE_KEY) {
+              Write-Output '::notice::No BUZZ_TEST_* secrets here, so the sample is not run against a server.'
+              exit 0
+          }
+          $key = (Join-Path $env:RUNNER_TEMP 'buzz-test-key.pem') -replace '\\', '/'
+          Set-Content -Path $key -Value $env:BUZZ_TEST_PRIVATE_KEY -NoNewline
+          function Quote([string]$s) { "'" + $s.Replace('\', '\\').Replace("'", "\'") + "'" }
+          @(
+              '<?php'
+              'return ['
+              "    'serverUrl' => $(Quote $env:BUZZ_TEST_SERVER_URL),"
+              "    'contactInformation' => '+https://github.com/${{ github.repository }}',"
+              "    'applicationInformation' => 'GitHubActions',"
+              "    'oauthUserId' => $(Quote $env:BUZZ_TEST_OAUTH_USER_ID),"
+              "    'oauthKid' => $(Quote $env:BUZZ_TEST_OAUTH_KID),"
+              "    'privateKeyPath' => $(Quote $key),"
+              '];'
+          ) | Set-Content -Path buzz-config.php
+
+      - name: Check, and run against the server
+        shell: pwsh
+        run: ./scripts/Test-BuzzSample.ps1 -Run
